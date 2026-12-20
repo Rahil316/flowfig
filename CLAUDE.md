@@ -41,20 +41,25 @@ npm install                       # installs all workspace packages
 npm run build                     # fans out `build` to every workspace that defines it (--if-present)
 npm run test                      # fans out `test` to every workspace that defines it (--if-present)
 npm run typecheck                 # fans out `typecheck` to every workspace that defines it (--if-present)
-npm run lint                      # eslint . (flat config, repo-wide)
-npm run format                    # prettier --write .
+npm run lint                      # eslint . (flat config, repo-wide); lint:fix to autofix
+npm run format                    # prettier --write .; format:check to verify only
 ```
 
-Root `build`/`test`/`typecheck` now genuinely fan out via `--workspaces --if-present` — no longer no-op placeholders. Use `--workspace=@flowfig/<name>` instead of the root script when you only want one package's output (faster, less noise), e.g.:
+Use `--workspace=@flowfig/<name>` instead of the root script when you only want one package's output (faster, less noise), e.g.:
 
 ```
 npm run build --workspace=@flowfig/figma-plugin       # build-figma-plugin --typecheck --minify
 npm run watch --workspace=@flowfig/figma-plugin       # build-figma-plugin --typecheck --watch
 npm run test --workspace=@flowfig/core                # vitest run
 npm run test:watch --workspace=@flowfig/core           # vitest (watch mode)
+
+# single file / single test name (args after -- go to vitest; paths are relative to packages/core)
+npm run test --workspace=@flowfig/core -- src/format/validate.spec.ts -t "assertFormatVersion"
 ```
 
-`core` is the only package with a test runner configured so far (Vitest). Test files are colocated as `<name>.spec.ts` next to the source they cover (e.g. `format/validate.spec.ts`), except golden-file fixture tests, which live under `core`'s own `test/` per its `ARCHITECTURE.md`.
+`core` is the only package with a test runner configured so far (Vitest). Test files are colocated as `<name>.spec.ts` next to the source they cover (e.g. `format/validate.spec.ts`), except golden-file fixture tests, which live under `core`'s own `test/` per its `ARCHITECTURE.md` (Vitest's `include` already picks up both). The root `examples/` folder is reserved for shared fixtures every package tests against — currently just a README.
+
+`core` has **no build step**: its `package.json` `exports` map (`.`, `./format`, `./resolver`, `./translator`, `./matching`) points straight at `src/**/*.ts`, and each consumer's bundler compiles it. Adding a new top-level `core` module folder means adding its sub-path to that `exports` map too.
 
 **Do not bump the root `typescript` devDependency past the 5.x line without checking.** It's pinned to `^5.9.3` deliberately: `@create-figma-plugin/build` claims a `>=5` peer dependency but is actually incompatible with TypeScript 7 (a breaking architectural rewrite) — `ts.sys` comes back `undefined` and the build crashes. This was hit and fixed once already; don't re-introduce it by trusting `npm view typescript version`/"latest" blindly.
 
@@ -79,4 +84,4 @@ npm run test:watch --workspace=@flowfig/core           # vitest (watch mode)
 
 **Every file carries a `formatVersion`; mismatches hard-reject, never a best-effort migration** — this shows up as a hard requirement in all four package docs, not just `figma-plugin`.
 
-**`figma-plugin` package internals** (the only package with real code right now): built on `@create-figma-plugin`, where `manifest.json` is a **generated build artifact** — config lives under the `"figma-plugin"` key in `package.json` and gets regenerated on every build; never hand-edit `manifest.json` directly. Note it's currently tracked in git (committed alongside the initial scaffold) despite being generated — don't assume `.gitignore` keeps it out of diffs; check `git status` after a build. The package uses **Preact**, not React (the toolkit's `@create-figma-plugin/ui` component library — prebuilt, Figma-look-alike components — only exists for Preact). Code splits strictly into `src/main/*.main.ts` (the only files allowed to reference the `figma` global — main thread) and `src/ui/*.ui.tsx` (the only files allowed to touch the DOM — UI iframe); the two sides can only communicate via `postMessage`, per Figma's plugin sandbox architecture. Multiple menu commands (Import…, Scrape symbol table, Settings) are registered via the `"menu"` array in `package.json` and share one bundle — see `packages/figma-plugin/ARCHITECTURE.md` for the full Node Writer/scraper/clientStorage design once that code gets built.
+**`figma-plugin` package internals**: built on `@create-figma-plugin`, where `manifest.json` is a **generated build artifact** — config lives under the `"figma-plugin"` key in `package.json` and gets regenerated on every build; never hand-edit `manifest.json` directly. Note it's currently tracked in git (committed alongside the initial scaffold) despite being generated — don't assume `.gitignore` keeps it out of diffs; check `git status` after a build. The package uses **Preact**, not React (the toolkit's `@create-figma-plugin/ui` component library — prebuilt, Figma-look-alike components — only exists for Preact). Code splits strictly into `src/main/*.main.ts` (the only files allowed to reference the `figma` global — main thread) and `src/ui/*.ui.tsx` (the only files allowed to touch the DOM — UI iframe); the two sides can only communicate via `postMessage`, per Figma's plugin sandbox architecture. UI files use the **classic JSX transform** (`jsxFactory: "h"`), so `import { h } from 'preact'` is required even though nothing references `h` by name — don't delete it as unused (ESLint is configured to ignore it). The manifest declares `networkAccess.allowedDomains: ["none"]`, which is how the no-hosted-backend rule is enforced at runtime. Multiple menu commands (Import…, Scrape symbol table, Settings) are registered via the `"menu"` array in `package.json` and share one bundle — see `packages/figma-plugin/ARCHITECTURE.md` for the full Node Writer/scraper/clientStorage design once that code gets built.
